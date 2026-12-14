@@ -1,65 +1,59 @@
-{%extends "layout.html"%}
+{% extends "layout.html" %}
 
+{% block title %}Your Reviews | Movie Base{% endblock %}
 
 {% block main %}
-<style>
-  td {
-    margin: 0px 0px;
-    padding: 20px 0px;
-    float: left;
-    width: 40%;
-    border-top: 1px solid #4c4f52;
-  }
+<div class="container">
+  <div class="page-header">
+    <div>
+      <h1 class="page-title">Your reviews</h1>
+      <p class="meta-text" style="margin: 8px 0 0;">
+        {{ movies|length }} {{ 'review' if movies|length == 1 else 'reviews' }} published
+      </p>
+    </div>
+  </div>
 
-  table {
-    margin-left: 200px;
-  }
-
-  input {
-    margin: 0px;
-    padding: 0px;
-  }
-
-  .moviefont {
-    text-decoration: none !important;
-    font-family: Arial, Helvetica, sans-serif;
-    color: #313335 !important;
-    font-size: larger;
-  }
-
-  .moviefont:hover {
-    color: #4c4f52 !important;
-  }
-
-  #movieImages {
-    border-radius: 5%;
-  }
-
-  #movieImages:hover {
-    box-shadow: 0 0 0 2px #DDEEFF;
-  }
-</style>
-<table id="tabledata">
-  {%for movie in movies%}
-  <tr>
-    <td>
-      <form action="/movie/{{ movie[1] | lower | replace(" ", "-") }}" method="post">
-        <input name="movie_id" type="hidden" value="{{movie[2]}}">
-        <input name="moviename" type="hidden" value="{{movie[5]}}">
-        <input type="image" src="{{movie[7]}}" alt="{{movie[2]}}" class="images" name="{{movie[2]}}" id="movieImages">
-    </td>
-    <td>
-        <input type="submit" value="{{movie[5]}}" class="moviefont" name="moviename">
+  {% if movies %}
+  <div class="archive-list">
+    {% for movie in movies %}
+    <article class="archive-row">
+      <form action="/movie/{{ movie[5] | lower | replace(' ', '-') }}" method="post" class="poster-button-form">
+        <input type="hidden" name="movie_id" value="{{ movie[2] }}">
+        <input type="hidden" name="moviename" value="{{ movie[5] }}">
+        <button type="submit" class="archive-thumb" aria-label="View {{ movie[5] }}">
+          <img src="{{ movie[7] }}" alt="{{ movie[5] }}" loading="lazy">
+        </button>
       </form>
-      <form action="/year" method="post"><input type="submit" name="releaseyear" value="{{movie[6]}}" class="movieyear">
-      </form>
-    </td>
-    <td style="border-top: none;">
-      <p id="reviewText" style="color:rgb(153, 170, 187);" align="left">{{movie[4]}}</p>
-    </td>
 
-  </tr>
-  {%endfor%}
-</table>
-<script src="/static/loadimages.js"></script>
+      <div class="archive-body">
+        <div class="archive-title-line">
+          <form action="/movie/{{ movie[5] | lower | replace(' ', '-') }}" method="post" class="poster-button-form">
+            <input type="hidden" name="movie_id" value="{{ movie[2] }}">
+            <input type="hidden" name="moviename" value="{{ movie[5] }}">
+            <button type="submit" class="text-submit-link archive-title-btn">{{ movie[5] }}</button>
+          </form>
+          {% if movie[6] %}
+          <form action="/year" method="get" class="poster-button-form">
+            <input type="hidden" name="releaseyear" value="{{ movie[6] }}">
+            <button type="submit" class="text-submit-link meta-text">{{ movie[6] }}</button>
+          </form>
+          {% endif %}
+        </div>
+
+        {% if movie[3] %}
+        <span class="meta-text tabular">Reviewed on {{ movie[3][:10] }}</span>
+        {% endif %}
+
+        <p class="body-copy" style="margin-top: 6px; color: var(--text-primary);">{{ movie[4] }}</p>
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="empty-state">
+    <p>You have not written any reviews yet. Open any film page to share your notes.</p>
+    <a href="/" class="btn-primary">Find a film</a>
+  </div>
+  {% endif %}
+</div>
 {% endblock %}

@@ -1,11 +1,16 @@
 {% extends "layout.html" %}
 
-{% block title %}
-    Apology
-{% endblock %}
+{% block title %}Notice | Movie Base{% endblock %}
 
 {% block main %}
-    <!-- https://memegen.link/ -->
-    <img alt="{{ top }}" class="border img-fluid" src="{{image_src}}" title="{{ top }}">
-    <p style="color: white; margin-top: 20px; font-size: medium;">{{bottom}}</p>
+<div class="container">
+  <div class="narrow-surface" style="text-align: center;">
+    <h1 class="section-heading">Error {{ top }}</h1>
+    <p class="body-copy" style="margin: 12px auto 24px;">{{ bottom }}</p>
+    {% if image_src %}
+    <img alt="{{ top }}" src="{{ image_src }}" style="border-radius: 6px; margin: 0 auto 24px; max-width: 100%;">
+    {% endif %}
+    <a href="javascript:history.back()" class="btn-primary">Go back</a>
+  </div>
+</div>
 {% endblock %}

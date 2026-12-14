@@ -1,17 +1,49 @@
 {% extends "layout.html" %}
 
-{% block title %}
-    Log In
-{% endblock %}
+{% block title %}Log In | Movie Base{% endblock %}
 
 {% block main %}
-    <form action="/login" method="post">
-        <div class="mb-3">
-            <input autocomplete="off" autofocus class="form-control mx-auto w-auto" id="username" name="username" placeholder="Username" type="text" style="background-color: black; color: white;">
-        </div>
-        <div class="mb-3">
-            <input class="form-control mx-auto w-auto" id="password" name="password" placeholder="Password" type="password" style="background-color: black; color: white">
-        </div>
-        <button class="btn btn-primary" type="submit">Log In</button>
+<div class="container">
+  <div class="narrow-surface">
+    <h1 class="section-heading">Log in to Movie Base</h1>
+    <p class="body-copy" style="margin-top: 8px;">
+      Access your rated films, reviews, and personal lists.
+    </p>
+
+    <form action="/login" method="post" class="form-stack">
+      <div>
+        <label for="username" class="field-label">Username</label>
+        <input
+          autocomplete="username"
+          autofocus
+          class="field-input"
+          id="username"
+          name="username"
+          placeholder="Your username"
+          type="text"
+          required
+        >
+      </div>
+
+      <div>
+        <label for="password" class="field-label">Password</label>
+        <input
+          autocomplete="current-password"
+          class="field-input"
+          id="password"
+          name="password"
+          placeholder="Your password"
+          type="password"
+          required
+        >
+      </div>
+
+      <button class="btn-primary" type="submit" style="width: 100%; margin-top: 4px;">Log in</button>
     </form>
+
+    <p class="meta-text" style="margin: 20px 0 0; text-align: center;">
+      New here? <a href="/register" style="color: var(--accent);">Create an account</a>
+    </p>
+  </div>
+</div>
 {% endblock %}

@@ -1,14 +1,89 @@
-{%extends "layout.html"%}
+{% extends "layout.html" %}
 
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta http-equiv="X-UA-Compatible" content="IE=edge">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Document</title>
-    <link href="/static/styles.css" rel="stylesheet">
-</head>
-<body>
-</body>
-</html>
+{% block title %}Movie Base{% endblock %}
+
+{% block main %}
+<section class="home-masthead">
+  {% if featured_backdrop %}
+  <div class="home-masthead-backdrop" style="background-image: url('{{ featured_backdrop }}');" aria-hidden="true"></div>
+  {% endif %}
+  <div class="container home-masthead-inner">
+    <div>
+      <h1 class="page-title">
+        {% if username %}Welcome back, {{ username }}{% else %}Track films worth remembering{% endif %}
+      </h1>
+      <p class="home-lead" style="margin-top: 12px;">
+        Search thousands of films, keep a personal watch journal, and curate lists of favorites.
+      </p>
+    </div>
+
+    <div class="home-controls">
+      <form action="/search" method="get" class="home-search-form">
+        <input
+          autocomplete="off"
+          class="field-input home-search-input"
+          name="moviename"
+          type="search"
+          placeholder="Search by film title..."
+          aria-label="Search by film title"
+          required
+        >
+        <button class="btn-primary" type="submit">Search</button>
+      </form>
+
+      {% if years_list %}
+      <form action="/year" method="get" class="home-year-form">
+        <label for="browseYear" class="meta-text">Browse year</label>
+        <select
+          id="browseYear"
+          name="releaseyear"
+          class="field-select tabular"
+          onchange="if (this.value) this.form.submit();"
+        >
+          <option value="">Select year</option>
+          {% for yr in years_list %}
+          <option value="{{ yr }}">{{ yr }}</option>
+          {% endfor %}
+        </select>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+</section>
+
+<section class="section-block">
+  <div class="container">
+    <div class="section-header-row">
+      <h2 class="section-heading">Highest rated films</h2>
+      <span class="meta-text tabular">Top {{ movies|length }}</span>
+    </div>
+
+    <div class="poster-grid">
+      {% for movie in movies %}
+      <article class="poster-card">
+        <form action="/movie/{{ movie.title | lower | replace(' ', '-') }}" method="post" class="poster-button-form">
+          <input type="hidden" name="movie_id" value="{{ movie.id }}">
+          <input type="hidden" name="moviename" value="{{ movie.title }}">
+          <button type="submit" class="poster-frame" aria-label="View {{ movie.title }}">
+            <img src="{{ movie.poster }}" alt="{{ movie.title }}" loading="lazy">
+          </button>
+        </form>
+        <div class="poster-meta">
+          <form action="/movie/{{ movie.title | lower | replace(' ', '-') }}" method="post" class="poster-button-form">
+            <input type="hidden" name="movie_id" value="{{ movie.id }}">
+            <input type="hidden" name="moviename" value="{{ movie.title }}">
+            <button type="submit" class="text-submit-link poster-title">{{ movie.title }}</button>
+          </form>
+          <div class="poster-sub">
+            <span>{{ movie.year }}</span>
+            {% if movie.rating %}
+            <span class="poster-score">{{ "%.1f"|format(movie.rating) }}</span>
+            {% endif %}
+          </div>
+        </div>
+      </article>
+      {% endfor %}
+    </div>
+  </div>
+</section>
+{% endblock %}

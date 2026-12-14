@@ -1,92 +1,84 @@
-{%extends "layout.html"%}
+{% extends "layout.html" %}
 
+{% block title %}{% if searchquery %}{{ searchquery }} | Search{% else %}Search{% endif %} | Movie Base{% endblock %}
 
 {% block main %}
-<title>Search results for {{searchquery}}</title>
-
-<style>
-    input{
-      margin: 0px;
-      padding: 0px;
-    }
-    form{
-      margin: 0px;
-      padding: 0px;
-      width: 50%;
-    }
-    .moviefont{
-        text-decoration: none !important;
-        font-family: Arial, Helvetica, sans-serif;
-        color:#313335 !important;
-        font-size: larger;
-    }
-    .moviefont:hover{
-        color:#4c4f52 !important;
-    }
-    #movieImages{
-            border-radius: 5%;
-        }
-    #movieImages:hover{
-      box-shadow:  0 0 0 2px #DDEEFF;
-        }
-    .container {
-        display: flex;
-        flex-direction: column;
-        align-items: left;
-        gap: 50px;
-    }
-    .container-item {
-        display: flex;
-        gap: 50px;
-    }
-    .title-item {
-        display: flex;
-        flex-direction: column;
-        gap: 20px;
-    }
-    .title-item input {
-        color: white;
-    }
-    .title-item input:hover {
-        color: grey;
-    }
-    .images {
-      border-radius: 10px;
-    }
-    .images:hover {
-      cursor: pointer;
-      box-shadow:  0 0 0 2px lightblue;
-    }
-    form {
-      width: fit-content;
-    }
-  </style>
-<div style="margin-bottom: 20px;">FOUND AT LEAST {{movies|length}} MATCHES FOR "{{searchquery}}"</div>
 <div class="container">
-  {%for movie in movies%}
-  <div class="container-item" id="container-item-{{loop.index}}">
-    <img src="{{movie[4]}}" alt="{{movie[1]}}" class="images" name="{{movie[1]}}">
-    <div class="title-item">
-        <div style="display: flex; gap: 5px;">
-            <form action="/movie/{{ movie[1] | lower | replace(" ", "-") }}" method="post" id="movie-form-{{loop.index}}">
-                <input name="moviename" type="hidden" value="{{movie[1]}}">
-                <input type="hidden" name="movie_id" value="{{movie[0]}}">
-                <input type="submit" class="moviefont" value="{{movie[1]}}">
-            </form>
-            <div>&hairsp;</div>
-            <form action="/year" method="get">
-                <input type="submit" name="releaseyear" value="{{movie[2]}}">
-            </form>
-        </div>
-            <div style="display: flex;">
-                <div style="color: grey;">Directed by &hairsp;</div>
-                <form action="/director/{{ movie[3] | lower | replace(" ", "-") }}" method="post">
-                    <input type="submit" value="{{movie[3]}}" name="directorname">
-                </form>
-            </div>
+  <div class="page-header">
+    <div>
+      <h1 class="page-title">
+        {% if searchquery %}Results for "{{ searchquery }}"{% else %}Search films{% endif %}
+      </h1>
+      {% if searchquery %}
+      <p class="meta-text" style="margin: 8px 0 0;">
+        {{ movies|length }} {{ 'match' if movies|length == 1 else 'matches' }} found
+      </p>
+      {% endif %}
     </div>
+
+    <form action="/search" method="get" class="home-search-form" style="max-width: 380px;">
+      <input
+        autocomplete="off"
+        class="field-input home-search-input"
+        name="moviename"
+        type="search"
+        placeholder="Refine search..."
+        aria-label="Refine search"
+        value="{{ searchquery }}"
+      >
+      <button class="btn-primary" type="submit">Search</button>
+    </form>
   </div>
-  {%endfor%}
+
+  {% if movies %}
+  <div class="archive-list">
+    {% for movie in movies %}
+    <article class="archive-row">
+      <form action="/movie/{{ movie[1] | lower | replace(' ', '-') }}" method="post" class="poster-button-form">
+        <input type="hidden" name="moviename" value="{{ movie[1] }}">
+        <input type="hidden" name="movie_id" value="{{ movie[0] }}">
+        <button type="submit" class="archive-thumb" aria-label="View {{ movie[1] }}">
+          <img src="{{ movie[5] }}" alt="{{ movie[1] }}" loading="lazy">
+        </button>
+      </form>
+
+      <div class="archive-body">
+        <div class="archive-title-line">
+          <form action="/movie/{{ movie[1] | lower | replace(' ', '-') }}" method="post" class="poster-button-form">
+            <input type="hidden" name="moviename" value="{{ movie[1] }}">
+            <input type="hidden" name="movie_id" value="{{ movie[0] }}">
+            <button type="submit" class="text-submit-link archive-title-btn">{{ movie[1] }}</button>
+          </form>
+          {% if movie[2] %}
+          <form action="/year" method="get" class="poster-button-form">
+            <input type="hidden" name="releaseyear" value="{{ movie[2] }}">
+            <button type="submit" class="text-submit-link meta-text">{{ movie[2] }}</button>
+          </form>
+          {% endif %}
+        </div>
+
+        <div class="archive-byline">
+          {% if movie[3] %}
+          <span>
+            Directed by
+            <form action="/director/{{ movie[3] | lower | replace(' ', '-') }}" method="post" style="display: inline;">
+              <button type="submit" name="directorname" value="{{ movie[3] }}" class="text-submit-link">{{ movie[3] }}</button>
+            </form>
+          </span>
+          {% endif %}
+          {% if movie[4] %}
+          <span class="poster-score tabular">{{ "%.1f"|format(movie[4]) }}</span>
+          {% endif %}
+        </div>
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="empty-state">
+    <p>No films matched "{{ searchquery }}". Try another title or check your spelling.</p>
+    <a href="/" class="btn-secondary">Back to archive</a>
+  </div>
+  {% endif %}
 </div>
-<script src="/static/loadimages.js"></script>
-  {% endblock %}
+{% endblock %}

@@ -1,74 +1,77 @@
-{%extends "layout.html"%}
+{% extends "layout.html" %}
 
-{% block main%}
-<style>
-    .moviefont{
-        text-decoration: none !important;
-        color:#313335;
-    }
-    .moviefont:hover{
-        color:#4c4f52;
-    }
-    .container {
-        display: flex;
-        flex-direction: column;
-        align-items: left;
-        gap: 50px;
-    }
-    .container-item {
-        display: flex;
-        gap: 50px;
-    }
-    .title-item {
-        display: flex;
-        flex-direction: column;
-        gap: 20px;
-    }
-    .title-item input {
-        color: white;
-    }
-    .title-item input:hover {
-        color: grey;
-    }
-    .images {
-      border-radius: 10px;
-    }
-    .images:hover {
-      cursor: pointer;
-      box-shadow:  0 0 0 2px lightblue;
-    }
-    form {
-        width: fit-content;
-    }
+{% block title %}{{ releaseyear }} Films | Movie Base{% endblock %}
 
-</style>
+{% block main %}
 <div class="container">
-    {%for year in years%}
-        <div class="container-item" id="container-item-{{loop.index}}">
-            <img src="{{year[4]}}" alt="{{year[1]}}" class="images" name="{{year[1]}}">
-            <div class="title-item">
-                <div style="display: flex; gap: 20px;">
-                    <form action="/movie/{{ year[1] | lower | replace(" ", "-") }}" method="post" id="movie-form-{{loop.index}}">
-                        <input name="moviename" type="hidden" value="{{year[1]}}">
-                        <input type="hidden" name="movie_id" value="{{year[0]}}">
-                        <input type="submit" class="moviefont" value="{{year[1]}}">
-                    </form>
-                    <form action="/year" method="get">
-                        <input type="submit" name="releaseyear" value="{{year[2]}}">
-                    </form>
-                </div>
-                    <div style="display: flex;">
-                        <div style="color: grey;">Directed by &hairsp;</div>
-                        <form action="/director/{{ year[3] | lower | replace(" ", "-") }}" method="post">
-                            <input type="submit" value="{{year[3]}}" name="directorname">
-                        </form>
-                    </div>
-                        
-            </div>
-            
-        </div>
-    {%endfor%}
-</div>
-<script src="/static/loadimages.js"></script>
+  <div class="page-header">
+    <div>
+      <h1 class="page-title">Films from {{ releaseyear }}</h1>
+      <p class="meta-text" style="margin: 8px 0 0;">
+        {{ years|length }} most-voted titles from this year
+      </p>
+    </div>
 
+    <form action="/year" method="get" class="home-year-form">
+      <label for="jumpYear" class="meta-text">Jump to year</label>
+      <input
+        id="jumpYear"
+        name="releaseyear"
+        type="number"
+        min="1900"
+        max="2026"
+        class="field-input tabular"
+        style="width: 110px; height: 44px;"
+        value="{{ releaseyear }}"
+      >
+      <button type="submit" class="btn-secondary">Go</button>
+    </form>
+  </div>
+
+  {% if years %}
+  <div class="archive-list">
+    {% for movie in years %}
+    <article class="archive-row">
+      <form action="/movie/{{ movie[1] | lower | replace(' ', '-') }}" method="post" class="poster-button-form">
+        <input type="hidden" name="moviename" value="{{ movie[1] }}">
+        <input type="hidden" name="movie_id" value="{{ movie[0] }}">
+        <button type="submit" class="archive-thumb" aria-label="View {{ movie[1] }}">
+          <img src="{{ movie[5] }}" alt="{{ movie[1] }}" loading="lazy">
+        </button>
+      </form>
+
+      <div class="archive-body">
+        <div class="archive-title-line">
+          <form action="/movie/{{ movie[1] | lower | replace(' ', '-') }}" method="post" class="poster-button-form">
+            <input type="hidden" name="moviename" value="{{ movie[1] }}">
+            <input type="hidden" name="movie_id" value="{{ movie[0] }}">
+            <button type="submit" class="text-submit-link archive-title-btn">{{ movie[1] }}</button>
+          </form>
+          <span class="meta-text">{{ movie[2] }}</span>
+        </div>
+
+        <div class="archive-byline">
+          {% if movie[3] %}
+          <span>
+            Directed by
+            <form action="/director/{{ movie[3] | lower | replace(' ', '-') }}" method="post" style="display: inline;">
+              <button type="submit" name="directorname" value="{{ movie[3] }}" class="text-submit-link">{{ movie[3] }}</button>
+            </form>
+          </span>
+          {% endif %}
+          {% if movie[4] %}
+          <span class="poster-score tabular">{{ "%.1f"|format(movie[4]) }}</span>
+          {% endif %}
+        </div>
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="empty-state">
+    <p>No films found for {{ releaseyear }} in the archive.</p>
+    <a href="/" class="btn-secondary">Back to archive</a>
+  </div>
+  {% endif %}
+</div>
 {% endblock %}

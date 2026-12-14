@@ -1,12 +1,18 @@
-{%extends "layout.html"%}
+{% extends "layout.html" %}
 
+{% block title %}Search | Movie Base{% endblock %}
 
 {% block main %}
-<title>Search</title>
-    <form action="/search" method="post">
-        <div class="mb-3">
-            <input autocomplete="off" autofocus class="form-control mx-auto w-auto" id="moviename" name="moviename" placeholder="Movie name" type="text" style="background-color: black;">
-        </div>
-        <button class="btn btn-primary" type="submit">Search</button>
+<div class="container">
+  <div class="narrow-surface">
+    <h1 class="section-heading">Search films</h1>
+    <form action="/search" method="get" class="form-stack">
+      <div>
+        <label for="moviename" class="field-label">Film title</label>
+        <input autocomplete="off" autofocus class="field-input" id="moviename" name="moviename" placeholder="Enter a title..." type="text" required>
+      </div>
+      <button class="btn-primary" type="submit">Search</button>
     </form>
+  </div>
+</div>
 {% endblock %}

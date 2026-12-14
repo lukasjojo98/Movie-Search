@@ -1,53 +1,46 @@
-
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
-from flask import Flask, redirect, render_template, request, session
+import os
+import sqlite3
+from os import path
+
+from dotenv import load_dotenv
+from flask import Flask, flash, jsonify, redirect, render_template, request, session
 from flask_session import Session
 from werkzeug.security import check_password_hash, generate_password_hash
-from sqlite3 import Error
-from helpers import apology
-from os import path
-from dotenv import load_dotenv
-import os, sqlite3
-from api import *
+
+from api import (
+    find_poster_by_imdb_id,
+    find_poster_by_imdb_id_backdrop,
+    get_actor_image,
+    run_search,
+)
+from helpers import apology, login_required
 
 app = Flask(__name__)
 
 load_dotenv(".env")
-movie_db_filepath = os.environ.get('MOVIE_DB')
+movie_db_filepath = os.environ.get("MOVIE_DB") or "movies.db"
 
 app.config["TEMPLATES_AUTO_RELOAD"] = True
-
 app.config["SESSION_PERMANENT"] = False
 app.config["SESSION_TYPE"] = "filesystem"
 Session(app)
 
-def createConnection(dbfile, moviename):
-    conn = None
-    try:
-        ROOT = path.dirname(path.realpath(__file__))
-        conn = sqlite3.connect(path.join(ROOT, dbfile))
-        db = conn.cursor()
-        db.execute("SELECT * FROM movies WHERE title = (?)",[moviename])
-        conn.commit()
-        return db.fetchall()
+ROOT = path.dirname(path.realpath(__file__))
 
-    except Error as e:
-        print(e)
-    finally:
-        if conn:
-            conn.close()
-def runQuery(dbfile, query):
-    conn = None
-    try:
-        ROOT = path.dirname(path.realpath(__file__))
-        conn = sqlite3.connect(path.join(ROOT, dbfile))
-        db = conn.cursor()
-        db.execute(query)
-        conn.commit()
-        return db.fetchall()
-    except Error as e:
-        if conn:
-            conn.close()
+
+def get_db(db_name):
+    conn = sqlite3.connect(path.join(ROOT, db_name))
+    return conn
+
+
+def fetch_posters_parallel(imdb_ids):
+    if not imdb_ids:
+        return []
+    with ThreadPoolExecutor(max_workers=6) as executor:
+        return list(executor.map(find_poster_by_imdb_id, imdb_ids))
+
 
 @app.after_request
 def after_request(response):
@@ -57,490 +50,768 @@ def after_request(response):
     response.headers["Pragma"] = "no-cache"
     return response
 
+
 @app.route("/login", methods=["GET", "POST"])
 def login():
     """Log user in"""
-
-    # Forget any user_id
     session.clear()
 
-    # User reached route via POST (as by submitting a form via POST)
     if request.method == "POST":
+        username = (request.form.get("username") or "").strip()
+        password = request.form.get("password") or ""
 
-        # Ensure username was submitted
-        if not request.form.get("username"):
-            return apology("must provide username", 403)
+        if not username:
+            return apology("Please provide a username.", 403)
+        if not password:
+            return apology("Please provide a password.", 403)
 
-        # Ensure password was submitted
-        elif not request.form.get("password"):
-            return apology("must provide password", 403)
+        with get_db("users.db") as conn:
+            rows = conn.execute(
+                "SELECT * FROM userInfo WHERE username = ?", [username]
+            ).fetchall()
 
-        # Query database for username
-        try:
-            ROOT = path.dirname(path.realpath(__file__))
-            conn = sqlite3.connect(path.join(ROOT, "users.db"))
-            db = conn.cursor()
-            db.execute("SELECT * FROM userInfo WHERE username = (?)",[request.form.get('username')])
-            conn.commit()
-            rows = db.fetchall()
+        if len(rows) != 1 or not check_password_hash(rows[0][2], password):
+            return apology("Invalid username or password.", 403)
 
-        except Error as e:
-            print(e)
-
-        # Ensure username exists and password is correct
-        if len(rows) != 1 or not check_password_hash(rows[0][2], request.form.get("password")):
-            return apology("invalid username and/or password", 403)
-
-        # Remember which user has logged in
         session["user_id"] = rows[0][0]
-
-        # Redirect user to home page
         return redirect("/")
 
-    # User reached route via GET (as by clicking a link or via redirect)
-    else:
-        return render_template("login.html")
+    return render_template("login.html")
 
-@app.route("/logout", methods=["GET","POST"])
+
+@app.route("/logout", methods=["GET", "POST"])
 def logout():
-    del session["user_id"]
+    session.pop("user_id", None)
     return redirect("/")
+
 
 @app.route("/register", methods=["GET", "POST"])
 def register():
     """Register user"""
-    ROOT = path.dirname(path.realpath(__file__))
-    conn = sqlite3.connect(path.join(ROOT, "users.db"))
-    db = conn.cursor()
-    username = request.form.get("username")
-    password = request.form.get("password")
     if request.method == "POST":
-        if not request.form.get("username"):
-            return apology("Username cant be blank")
-        try:
-            db.execute("SELECT username FROM userInfo WHERE username = (?)",[username])
-            conn.commit()
-            rows = db.fetchall()
+        username = (request.form.get("username") or "").strip()
+        password = request.form.get("password") or ""
+        confirmation = request.form.get("confirmation") or ""
 
-        except Error as e:
-            print(e)
-        if len(rows) > 0:
-            row = rows[0]
-            if username == row[0]:
-                return apology("Username already taken")
-        if not request.form.get("password") or not request.form.get("confirmation"):
-            return apology("Password fields cant be empty")
-        if request.form.get("password") != request.form.get("confirmation"):
-            return apology("Passwords dont match")
-        try:
-            db.execute("INSERT INTO userInfo (username, hash) VALUES (?,?)",[username,generate_password_hash(password)])
-            conn.commit()
-            user_id = db.lastrowid
-        except Error as e:
-            print(e)
+        if not username:
+            return apology("Username cannot be blank.", 400)
+        if not password or not confirmation:
+            return apology("Password fields cannot be empty.", 400)
+        if password != confirmation:
+            return apology("Passwords do not match.", 400)
 
-        try:
-            db.execute("SELECT * FROM userInfo WHERE username = ?",[username])
+        with get_db("users.db") as conn:
+            existing = conn.execute(
+                "SELECT username FROM userInfo WHERE username = ?", [username]
+            ).fetchall()
+            if existing:
+                return apology("Username already taken.", 400)
+
+            cur = conn.cursor()
+            cur.execute(
+                "INSERT INTO userInfo (username, hash, loggedfilms) VALUES (?, ?, 0)",
+                [username, generate_password_hash(password)],
+            )
+            user_id = cur.lastrowid
             conn.commit()
-            rows = db.fetchall()
-        except Error as e:
-            print(e)
-        row = rows[0]
-        session["user_id"] = row[0]
-        try:
-            db.execute("UPDATE userInfo SET loggedfilms = 0 WHERE id = ?",[username,generate_password_hash(password)])
-            conn.commit()
-        except Error as e:
-            print(e)
+
+        session["user_id"] = user_id
         return redirect("/")
-    else:
-        return render_template("register.html")
+
+    return render_template("register.html")
 
 
-@app.route("/", methods = ["GET","POST"])
+@app.route("/", methods=["GET", "POST"])
 def index():
-    is_valid = True
-    ROOT = path.dirname(path.realpath(__file__))
-    conn = sqlite3.connect(path.join(ROOT, "users.db"))
-    db = conn.cursor()
-    try: db.execute("SELECT username FROM userInfo WHERE id = (?)",[session["user_id"]])
-    except: is_valid = False
-    if is_valid:
-        username = db.fetchall()[0][0]
-        username = ", " + username
-    else:
-        username = ""
-    ROOT = path.dirname(path.realpath(__file__))
-    conn = sqlite3.connect(path.join(ROOT, movie_db_filepath))
-    db = conn.cursor()
-    try: db.execute("SELECT id, title FROM ratings, movies WHERE id = movie_id AND votes > 40000 ORDER BY rating DESC LIMIT 10;")
-    except: print("error")
-    movies = db.fetchall()
-    movies_with_image_urls = []
-    for movie in movies:
-        image_url = find_poster_by_imdb_id(movie[0])
-        movie = list(movie)
-        movie.append(image_url)
-        movies_with_image_urls.append(movie)
-    return render_template("layout.html", username = username, movies = movies_with_image_urls)
+    username = ""
+    user_id = session.get("user_id")
+    if user_id:
+        with get_db("users.db") as uconn:
+            row = uconn.execute(
+                "SELECT username FROM userInfo WHERE id = ?", [user_id]
+            ).fetchone()
+            if row:
+                username = row[0]
+
+    with get_db(movie_db_filepath) as mconn:
+        movies = mconn.execute(
+            """
+            SELECT m.id, m.title, m.year, r.rating,
+                   COALESCE(GROUP_CONCAT(DISTINCT p.name), '') AS director
+            FROM ratings r
+            JOIN movies m ON m.id = r.movie_id
+            LEFT JOIN directors d ON d.movie_id = m.id
+            LEFT JOIN people p ON p.id = d.person_id
+            WHERE r.votes > 40000
+            GROUP BY m.id
+            ORDER BY r.rating DESC, r.votes DESC
+            LIMIT 10
+            """
+        ).fetchall()
+
+        decades_years = mconn.execute(
+            """
+            SELECT DISTINCT m.year
+            FROM movies m
+            JOIN ratings r ON r.movie_id = m.id
+            WHERE r.votes > 50000 AND m.year IS NOT NULL
+            ORDER BY m.year DESC
+            LIMIT 45
+            """
+        ).fetchall()
+
+    posters = fetch_posters_parallel([m[0] for m in movies])
+    movies_with_posters = []
+    for movie, poster_url in zip(movies, posters):
+        movies_with_posters.append(
+            {
+                "id": movie[0],
+                "title": movie[1],
+                "year": movie[2],
+                "rating": movie[3],
+                "director": movie[4],
+                "poster": poster_url,
+            }
+        )
+
+    featured_backdrop = (
+        find_poster_by_imdb_id_backdrop(movies[0][0]) if movies else None
+    )
+    years_list = [y[0] for y in decades_years]
+
+    return render_template(
+        "index.html",
+        username=username,
+        movies=movies_with_posters,
+        featured_backdrop=featured_backdrop,
+        years_list=years_list,
+    )
 
 
-@app.route("/movie/<movie_name>", methods=["GET","POST"])
+@app.route("/movie/<movie_name>", methods=["GET", "POST"])
 def movie(movie_name):
-    try: user_id = session["user_id"]
-    except: return redirect("/register")
-    rating = {1:"unchecked", 2: "unchecked", 3:"unchecked", 4:"unchecked", 5:"unchecked"}
-    if request.method == "POST":
-        movie_name = request.form.get("moviename")
-        movie_id = request.form.get("movie_id")
-        selectedRating = request.form.get("rating")
-        ROOT = path.dirname(path.realpath(__file__))
-        conn = sqlite3.connect(path.join(ROOT, movie_db_filepath))
-        db = conn.cursor()
-        movie = db.execute("SELECT * FROM movies WHERE id = (?)", [movie_id]).fetchall()
-        try: director = db.execute("SELECT p.name FROM people p, movies m, directors d WHERE d.movie_id = (?) AND d.person_id = p.id AND m.title = (?)", [movie_id, movie_name]).fetchall()[0][0]
-        except: director = ""
-        ROOT = path.dirname(path.realpath(__file__))
-        conn = sqlite3.connect(path.join(ROOT, "users.db"))
-        db = conn.cursor()
-        try: db.execute("SELECT * FROM reviews WHERE user_id = (?) AND movie_id = (?)", [session["user_id"], movie_id])
-        except: return redirect("register")
-        currentReviews = db.fetchall()
-        db.execute("SELECT * FROM list WHERE user_id = (?)",[session["user_id"]])
-        availableLists = db.fetchall()
-        tmpReviews = []
-        for currentReview in currentReviews:
-            db.execute("SELECT username FROM userInfo WHERE id = (?)",[session["user_id"]])
-            username = db.fetchall()[0][0]
-            tmpList = list(currentReview)
-            tmpList[1] = username
-            tmpReviews.append(tmpList)
-        db.execute("SELECT * FROM ratings WHERE user_id = (?) AND movie_id = (?)",[session["user_id"], movie_id])
-        ratingDatabase = db.fetchall()
-        if len(ratingDatabase) == 0:
-            db.execute("INSERT INTO ratings (user_id, movie_id, date, rating) VALUES (?,?,?,?)",[session["user_id"],movie_id,datetime.now(),selectedRating])
-            conn.commit()
-        elif ratingDatabase[0][3] == selectedRating:
-            pass
-        elif ratingDatabase[0][3] != selectedRating:
-            db.execute("UPDATE ratings SET date = (?), rating = (?) WHERE user_id = (?) AND movie_id = (?)",[datetime.now(),selectedRating,session["user_id"], movie_id])
-            conn.commit()
-        if selectedRating != None:
-            rating[int(selectedRating)] = "checked"
-        image_url, actor_list, overview_text = run_search(movie[0][1])
-        backdrop_path = find_poster_by_imdb_id_backdrop(movie[0][0])
-        return render_template("movie.html", movie = movie, rating = rating, reviews = tmpReviews, lists = availableLists, director = director, actor_list=actor_list, image_url=image_url, overview_text=overview_text, backdrop_path=backdrop_path)
-    else:
-        ROOT = path.dirname(path.realpath(__file__))
-        conn = sqlite3.connect(path.join(ROOT, "users.db"))
-        db = conn.cursor()
-        db.execute("SELECT * FROM list WHERE user_id = (?)",[session["user_id"]])
-        availableLists = db.fetchall()
-        movie_name = request.args["moviename"].replace(':', '')
-        movie = createConnection(r"{movie_db_filepath}", movie_name)
-        selectedRating = request.args["rating"]
-        movie_id = movie[0][0]
-        db.execute("SELECT * FROM ratings WHERE user_id = (?) AND movie_id = (?)", [5, movie_id])
-        ratingDatabase = db.fetchall()
-        ROOT = path.dirname(path.realpath(__file__))
-        conn = sqlite3.connect(path.join(ROOT, "users.db"))
-        db = conn.cursor()
-        db.execute("SELECT * FROM reviews WHERE user_id = (?) AND movie_id = (?)", [session["user_id"],movie_id])
-        currentReviews = db.fetchall()
-        tmpReviews = []
-        for currentReview in currentReviews:
-            db.execute("SELECT username FROM userInfo WHERE id = (?)",[session["user_id"]])
-            username = db.fetchall()[0][0]
-            tmpList = list(currentReview)
-            tmpList[1] = username
-            tmpReviews.append(tmpList)
-        if len(ratingDatabase) == 0:
-            db.execute("INSERT INTO ratings (user_id, movie_id, date, rating) VALUES (?,?,?,?)",[session["user_id"],movie_id,datetime.now(),selectedRating])
-            conn.commit()
-        elif ratingDatabase[0][3] == selectedRating:
-            pass
-        elif ratingDatabase[0][3] != selectedRating:
-            db.execute("UPDATE ratings SET date = (?), rating = (?) WHERE user_id = (?) AND movie_id = (?)",[datetime.now(),selectedRating,session["user_id"], movie_id])
-            conn.commit()
-        backdrop_path = find_poster_by_imdb_id_backdrop(movie[0][0])
-        return render_template("movie.html", movie = movie, rating = rating,reviews = tmpReviews, lists = availableLists, backdrop_path=backdrop_path)
+    user_id = session.get("user_id")
+    rating_map = {1: "unchecked", 2: "unchecked", 3: "unchecked", 4: "unchecked", 5: "unchecked"}
 
-@app.route("/search", methods =["GET","POST"])
+    req_movie_id = request.form.get("movie_id") or request.args.get("movie_id")
+    req_movie_name = request.form.get("moviename") or request.args.get("moviename")
+    selected_rating = request.form.get("rating") or request.args.get("rating")
+
+    with get_db(movie_db_filepath) as mconn:
+        if req_movie_id:
+            movie_rows = mconn.execute(
+                """
+                SELECT m.id, m.title, m.year, COALESCE(r.rating, 0), COALESCE(r.votes, 0)
+                FROM movies m
+                LEFT JOIN ratings r ON r.movie_id = m.id
+                WHERE m.id = ?
+                """,
+                [req_movie_id],
+            ).fetchall()
+        else:
+            lookup_title = (req_movie_name or movie_name.replace("-", " ")).strip()
+            movie_rows = mconn.execute(
+                """
+                SELECT m.id, m.title, m.year, COALESCE(r.rating, 0), COALESCE(r.votes, 0)
+                FROM movies m
+                LEFT JOIN ratings r ON r.movie_id = m.id
+                WHERE LOWER(m.title) = LOWER(?)
+                   OR REPLACE(LOWER(m.title), ':', '') = LOWER(?)
+                ORDER BY COALESCE(r.votes, 0) DESC
+                LIMIT 1
+                """,
+                [lookup_title, lookup_title],
+            ).fetchall()
+
+        if not movie_rows:
+            return apology("Film not found.", 404)
+
+        movie_row = movie_rows[0]
+        movie_id = movie_row[0]
+        actual_title = movie_row[1]
+
+        director_row = mconn.execute(
+            """
+            SELECT p.name
+            FROM people p
+            JOIN directors d ON d.person_id = p.id
+            WHERE d.movie_id = ?
+            LIMIT 1
+            """,
+            [movie_id],
+        ).fetchone()
+        director = director_row[0] if director_row else ""
+
+    available_lists = []
+    formatted_reviews = []
+    in_watchlist = False
+    is_watched = False
+    current_rating_value = None
+
+    with get_db("users.db") as uconn:
+        reviews_rows = uconn.execute(
+            """
+            SELECT r.review_id, COALESCE(u.username, 'Member'), r.movie_id, r.date, r.text
+            FROM reviews r
+            LEFT JOIN userInfo u ON u.id = r.user_id
+            WHERE r.movie_id = ?
+            ORDER BY r.review_id DESC
+            """,
+            [movie_id],
+        ).fetchall()
+        formatted_reviews = [list(r) for r in reviews_rows]
+
+        if user_id:
+            available_lists = uconn.execute(
+                "SELECT * FROM list WHERE user_id = ?", [user_id]
+            ).fetchall()
+
+            existing_rating = uconn.execute(
+                "SELECT rating FROM ratings WHERE user_id = ? AND movie_id = ?",
+                [user_id, movie_id],
+            ).fetchone()
+
+            if selected_rating and selected_rating.isdigit():
+                rating_int = max(1, min(5, int(selected_rating)))
+                if existing_rating is None:
+                    uconn.execute(
+                        "INSERT INTO ratings (user_id, movie_id, date, rating) VALUES (?, ?, ?, ?)",
+                        [user_id, movie_id, datetime.now(), rating_int],
+                    )
+                else:
+                    uconn.execute(
+                        "UPDATE ratings SET date = ?, rating = ? WHERE user_id = ? AND movie_id = ?",
+                        [datetime.now(), rating_int, user_id, movie_id],
+                    )
+                uconn.commit()
+                current_rating_value = rating_int
+                is_watched = True
+            elif existing_rating is not None:
+                is_watched = True
+                if existing_rating[0] is not None:
+                    current_rating_value = int(existing_rating[0])
+
+            if current_rating_value and current_rating_value in rating_map:
+                rating_map[current_rating_value] = "checked"
+
+            wl = uconn.execute(
+                "SELECT 1 FROM watchlist WHERE user_id = ? AND movie_id = ?",
+                [user_id, movie_id],
+            ).fetchone()
+            in_watchlist = wl is not None
+
+    image_url, actor_list, overview_text = run_search(actual_title)
+    if image_url == "/static/poster-fallback.svg":
+        image_url = find_poster_by_imdb_id(movie_id)
+    backdrop_path = find_poster_by_imdb_id_backdrop(movie_id)
+
+    return render_template(
+        "movie.html",
+        movie=movie_rows,
+        rating=rating_map,
+        current_rating=current_rating_value,
+        reviews=formatted_reviews,
+        lists=available_lists,
+        director=director,
+        actor_list=actor_list,
+        image_url=image_url,
+        overview_text=overview_text,
+        backdrop_path=backdrop_path,
+        in_watchlist=in_watchlist,
+        is_watched=is_watched,
+    )
+
+
+@app.route("/watchlist", methods=["POST"])
+@login_required
+def toggle_watchlist():
+    movie_id = request.form.get("movie_id") or (request.json or {}).get("movie_id")
+    if not movie_id:
+        return jsonify({"ok": False}), 400
+    user_id = session["user_id"]
+    with get_db("users.db") as uconn:
+        exists = uconn.execute(
+            "SELECT watchlist_id FROM watchlist WHERE user_id = ? AND movie_id = ?",
+            [user_id, movie_id],
+        ).fetchone()
+        if exists:
+            uconn.execute(
+                "DELETE FROM watchlist WHERE user_id = ? AND movie_id = ?",
+                [user_id, movie_id],
+            )
+            added = False
+        else:
+            uconn.execute(
+                "INSERT INTO watchlist (user_id, movie_id) VALUES (?, ?)",
+                [user_id, movie_id],
+            )
+            added = True
+        uconn.commit()
+    return jsonify({"ok": True, "in_watchlist": added})
+
+
+@app.route("/watch", methods=["POST"])
+@login_required
+def toggle_watch():
+    movie_id = request.form.get("movie_id") or (request.json or {}).get("movie_id")
+    if not movie_id:
+        return jsonify({"ok": False}), 400
+    user_id = session["user_id"]
+    with get_db("users.db") as uconn:
+        exists = uconn.execute(
+            "SELECT rating FROM ratings WHERE user_id = ? AND movie_id = ?",
+            [user_id, movie_id],
+        ).fetchone()
+        if exists:
+            uconn.execute(
+                "DELETE FROM ratings WHERE user_id = ? AND movie_id = ?",
+                [user_id, movie_id],
+            )
+            watched = False
+        else:
+            uconn.execute(
+                "INSERT INTO ratings (user_id, movie_id, date, rating) VALUES (?, ?, ?, NULL)",
+                [user_id, movie_id, datetime.now()],
+            )
+            watched = True
+        uconn.commit()
+    return jsonify({"ok": True, "watched": watched})
+
+
+@app.route("/search", methods=["GET", "POST"])
 def search():
-    ROOT = path.dirname(path.realpath(__file__))
-    conn = sqlite3.connect(path.join(ROOT, movie_db_filepath))
-    db = conn.cursor()
-    if request.method == "GET":
-        dbquery = "SELECT m.id, m.title, m.year, p.name FROM movies m, ratings r, directors d, people p WHERE m.title LIKE '%"+ request.args.get("moviename")+ "%' AND r.movie_id=m.id AND d.movie_id=m.id AND d.person_id=p.id  ORDER BY votes DESC;"
-        movies = db.execute(dbquery).fetchall()
-        movies_with_image_urls = []
-        for movie in movies:
-            image_url = find_poster_by_imdb_id(movie[0])
-            movie = list(movie)
-            movie.append(image_url)
-            movies_with_image_urls.append(movie)
-        return render_template("searchresults.html", movies = movies_with_image_urls, searchquery = request.args.get("moviename"))
+    query = (request.args.get("moviename") or request.form.get("moviename") or "").strip()
+    if not query:
+        return render_template("searchresults.html", movies=[], searchquery="")
+
+    with get_db(movie_db_filepath) as mconn:
+        movies = mconn.execute(
+            """
+            SELECT m.id, m.title, m.year,
+                   COALESCE(GROUP_CONCAT(DISTINCT p.name), '') AS director,
+                   COALESCE(r.rating, 0)
+            FROM movies m
+            LEFT JOIN ratings r ON r.movie_id = m.id
+            LEFT JOIN directors d ON d.movie_id = m.id
+            LEFT JOIN people p ON p.id = d.person_id
+            WHERE m.title LIKE ?
+            GROUP BY m.id
+            ORDER BY COALESCE(r.votes, 0) DESC, m.year DESC
+            LIMIT 36
+            """,
+            [f"%{query}%"],
+        ).fetchall()
+
+    posters = fetch_posters_parallel([m[0] for m in movies])
+    movies_with_image_urls = []
+    for movie, poster_url in zip(movies, posters):
+        item = list(movie)
+        item.append(poster_url)
+        movies_with_image_urls.append(item)
+
+    return render_template(
+        "searchresults.html",
+        movies=movies_with_image_urls,
+        searchquery=query,
+    )
+
 
 @app.route("/year", methods=["GET", "POST"])
 def year():
-    ROOT = path.dirname(path.realpath(__file__))
-    conn = sqlite3.connect(path.join(ROOT, movie_db_filepath))
-    db = conn.cursor()
-    if request.method == "POST":
-        dbquery = "SELECT m.id, m.title, m.year, p.name FROM movies m, ratings r, directors d, people p WHERE year = " + request.form.get("releaseyear") + " AND r.movie_id=m.id AND d.movie_id=m.id AND d.person_id=p.id  ORDER BY votes DESC LIMIT 50;"
-        years = db.execute(dbquery).fetchall()
-        movies_with_image_urls = []
-        for movie in years:
-            image_url = find_poster_by_imdb_id(movie[0])
-            movie = list(movie)
-            movie.append(image_url)
-            movies_with_image_urls.append(movie)
-        return render_template("year.html", years = movies_with_image_urls)
-    elif request.method == "GET":
-        dbquery = "SELECT m.id, m.title, m.year, p.name FROM movies m, ratings r, directors d, people p WHERE year = " + request.args.get("releaseyear") + " AND r.movie_id=m.id AND d.movie_id=m.id AND d.person_id=p.id  ORDER BY votes DESC LIMIT 50;"
-        years = db.execute(dbquery).fetchall()
-        movies_with_image_urls = []
-        for movie in years:
-            image_url = find_poster_by_imdb_id(movie[0])
-            movie = list(movie)
-            movie.append(image_url)
-            movies_with_image_urls.append(movie)
-        return render_template("year.html", years = movies_with_image_urls)
-    else:
+    releaseyear = (
+        request.form.get("releaseyear")
+        if request.method == "POST"
+        else request.args.get("releaseyear")
+    )
+    if not releaseyear or not str(releaseyear).strip().isdigit():
         return redirect("/")
 
-@app.route("/film", methods=["GET","POST"])
-def film():
-    ROOT = path.dirname(path.realpath(__file__))
-    conn = sqlite3.connect(path.join(ROOT, movie_db_filepath))
-    db = conn.cursor()
-    if request.method == "GET":
-        dbquery = "SELECT * FROM movies WHERE year = "+ request.form.get("releaseyear")+ ";"
-        years = db.execute(dbquery).fetchall()
-        return render_template("year.html", years = years)
+    year_int = int(str(releaseyear).strip())
+    with get_db(movie_db_filepath) as mconn:
+        years = mconn.execute(
+            """
+            SELECT m.id, m.title, m.year,
+                   COALESCE(GROUP_CONCAT(DISTINCT p.name), '') AS director,
+                   COALESCE(r.rating, 0)
+            FROM movies m
+            LEFT JOIN ratings r ON r.movie_id = m.id
+            LEFT JOIN directors d ON d.movie_id = m.id
+            LEFT JOIN people p ON p.id = d.person_id
+            WHERE m.year = ?
+            GROUP BY m.id
+            ORDER BY COALESCE(r.votes, 0) DESC, COALESCE(r.rating, 0) DESC
+            LIMIT 40
+            """,
+            [year_int],
+        ).fetchall()
 
-@app.route("/films", methods = ["GET","POST"])
+    posters = fetch_posters_parallel([m[0] for m in years])
+    movies_with_image_urls = []
+    for movie, poster_url in zip(years, posters):
+        item = list(movie)
+        item.append(poster_url)
+        movies_with_image_urls.append(item)
+
+    return render_template("year.html", years=movies_with_image_urls, releaseyear=year_int)
+
+
+@app.route("/films", methods=["GET", "POST"])
+@login_required
 def films():
-    ROOT = path.dirname(path.realpath(__file__))
-    conn = sqlite3.connect(path.join(ROOT, "users.db"))
-    db = conn.cursor()
-    db.execute("SELECT * FROM ratings WHERE user_id = (?)",[session["user_id"]])
-    movies = db.fetchall()
-    ROOT = path.dirname(path.realpath(__file__))
-    conn = sqlite3.connect(path.join(ROOT, movie_db_filepath))
-    db = conn.cursor()
-    movieList = []
-    for i in movies:
-        db.execute("SELECT * FROM movies WHERE id = (?)",[i[1]])
-        movieList.append(db.fetchall())
-    movies_with_image_urls = []
-    for movie in movieList:
-        image_url = find_poster_by_imdb_id(movie[0][0])
-        movie = list(movie[0])
-        movie.append(image_url)
-        movies_with_image_urls.append(movie)
-    return render_template("films.html", movies = movies_with_image_urls)
+    user_id = session["user_id"]
+    with get_db("users.db") as uconn:
+        rated_rows = uconn.execute(
+            "SELECT movie_id, rating, date FROM ratings WHERE user_id = ? ORDER BY date DESC",
+            [user_id],
+        ).fetchall()
+        watchlist_rows = uconn.execute(
+            "SELECT movie_id FROM watchlist WHERE user_id = ? ORDER BY watchlist_id DESC",
+            [user_id],
+        ).fetchall()
 
-@app.route("/reviews", methods = ["GET","POST"])
+    rated_ids = [r[0] for r in rated_rows]
+    user_ratings_by_id = {r[0]: r[1] for r in rated_rows}
+    watchlist_ids = [w[0] for w in watchlist_rows]
+
+    def load_movies(ids):
+        if not ids:
+            return []
+        placeholders = ",".join(["?"] * len(ids))
+        with get_db(movie_db_filepath) as mconn:
+            rows = mconn.execute(
+                f"SELECT id, title, year FROM movies WHERE id IN ({placeholders})",
+                ids,
+            ).fetchall()
+        by_id = {r[0]: r for r in rows}
+        ordered = [by_id[mid] for mid in ids if mid in by_id]
+        posters = fetch_posters_parallel([r[0] for r in ordered])
+        result = []
+        for row, poster in zip(ordered, posters):
+            result.append(
+                {
+                    "id": row[0],
+                    "title": row[1],
+                    "year": row[2],
+                    "poster": poster,
+                    "user_rating": user_ratings_by_id.get(row[0]),
+                }
+            )
+        return result
+
+    movies_data = load_movies(rated_ids)
+    watchlist_data = load_movies(watchlist_ids)
+
+    return render_template(
+        "films.html",
+        movies=movies_data,
+        watchlist=watchlist_data,
+    )
+
+
+@app.route("/reviews", methods=["GET", "POST"])
+@login_required
 def reviews():
+    user_id = session["user_id"]
     if request.method == "POST":
-        reviewText = request.form.get("reviewText")
-        movieID = request.form.get("movieID")
-        ROOT = path.dirname(path.realpath(__file__))
-        conn = sqlite3.connect(path.join(ROOT, "users.db"))
-        db = conn.cursor()
-        db.execute("INSERT INTO reviews (user_id, movie_id, date, text) VALUES (?,?,?,?)",[session["user_id"],movieID,datetime.now(),reviewText])
-        conn.commit()
-        db.execute("SELECT * FROM reviews WHERE user_id = (?)",[session["user_id"]])
-        movies = db.fetchall()
-        ROOT = path.dirname(path.realpath(__file__))
-        conn = sqlite3.connect(path.join(ROOT, movie_db_filepath))
-        db = conn.cursor()
-        tmpMovies = []
-        for movie in movies:
-            db.execute("SELECT * FROM movies WHERE id = (?)",[movie[2]])
-            result = db.fetchall()
-            image_url = find_poster_by_imdb_id(movie[2])
-            tmpList = list(movie)
-            tmpList.append(result[0][1])
-            tmpList.append(result[0][2])
-            tmpList.append(image_url)
-            tmpMovies.append(tmpList)
-        return render_template("review.html", movies = tmpMovies)
-    else:
-        ROOT = path.dirname(path.realpath(__file__))
-        conn = sqlite3.connect(path.join(ROOT, "users.db"))
-        db = conn.cursor()
-        db.execute("SELECT * FROM reviews WHERE user_id = (?)",[session["user_id"]])
-        movies = db.fetchall()
-        ROOT = path.dirname(path.realpath(__file__))
-        conn = sqlite3.connect(path.join(ROOT, movie_db_filepath))
-        db = conn.cursor()
-        tmpMovies = []
-        for movie in movies:
-            db.execute("SELECT * FROM movies WHERE id = (?)",[movie[2]])
-            result = db.fetchall()
-            image_url = find_poster_by_imdb_id(movie[2])
-            tmpList = list(movie)
-            tmpList.append(result[0][1])
-            tmpList.append(result[0][2])
-            tmpList.append(image_url)
-            tmpMovies.append(tmpList)
-        return render_template("review.html", movies = tmpMovies)
+        review_text = (request.form.get("reviewText") or "").strip()
+        movie_id = request.form.get("movieID")
+        if review_text and movie_id:
+            with get_db("users.db") as uconn:
+                uconn.execute(
+                    "INSERT INTO reviews (user_id, movie_id, date, text) VALUES (?, ?, ?, ?)",
+                    [user_id, movie_id, datetime.now(), review_text],
+                )
+                uconn.commit()
+            flash("Review saved.")
+        return redirect("/reviews")
+
+    with get_db("users.db") as uconn:
+        review_rows = uconn.execute(
+            "SELECT review_id, user_id, movie_id, date, text FROM reviews WHERE user_id = ? ORDER BY review_id DESC",
+            [user_id],
+        ).fetchall()
+
+    movie_ids = [r[2] for r in review_rows]
+    movies_by_id = {}
+    if movie_ids:
+        placeholders = ",".join(["?"] * len(movie_ids))
+        with get_db(movie_db_filepath) as mconn:
+            for row in mconn.execute(
+                f"SELECT id, title, year FROM movies WHERE id IN ({placeholders})",
+                movie_ids,
+            ).fetchall():
+                movies_by_id[row[0]] = row
+
+    posters = fetch_posters_parallel(movie_ids)
+    tmp_movies = []
+    for rev, poster in zip(review_rows, posters):
+        m = movies_by_id.get(rev[2])
+        if not m:
+            continue
+        item = list(rev)
+        item.append(m[1])  # 5: title
+        item.append(m[2])  # 6: year
+        item.append(poster)  # 7: poster
+        tmp_movies.append(item)
+
+    return render_template("review.html", movies=tmp_movies)
 
 
-@app.route("/list", methods=["GET","POST"])
+@app.route("/list", methods=["GET", "POST"])
+@login_required
 def listRoute():
+    user_id = session["user_id"]
     if request.method == "POST":
-        movieID = request.form.get("movieID")
-        ROOT = path.dirname(path.realpath(__file__))
-        conn = sqlite3.connect(path.join(ROOT, "users.db"))
-        db = conn.cursor()
-        listIDs = []
-        numberLists = len(list(request.form))
-        for i in range(1, numberLists):
-            listIDs.append(list(request.form)[i])
-        for j in range(0,len(listIDs)):
-            db.execute("INSERT INTO listEntries (list_id, user_id, movie_id) VALUES (?,?,?)", [request.form.get(listIDs[j]), session["user_id"], movieID])
-            conn.commit()
-        db.execute("SELECT * FROM list WHERE user_id = (?)", [session["user_id"]])
-        result = db.fetchall()
-        finalList = []
-        for i in range(0, len(result)):
-            ROOT = path.dirname(path.realpath(__file__))
-            conn = sqlite3.connect(path.join(ROOT, "users.db"))
-            db = conn.cursor()
-            db.execute("SELECT * FROM listEntries WHERE list_id = (?)",[result[i][0]])
-            tmpList = list(db.fetchall())
-            tmpList2 = []
-            for entry in tmpList:
-                ROOT = path.dirname(path.realpath(__file__))
-                conn = sqlite3.connect(path.join(ROOT, movie_db_filepath))
-                db = conn.cursor()
-                db.execute("SELECT title FROM movies WHERE id = (?)",[entry[2]])
-                image_url = find_poster_by_imdb_id(entry[2])
-                tmp = list(entry)
-                tmp.append(list(db.fetchall()[0])[0])
-                tmp.append(image_url)
-                tmpList2.append(tmp)
-            finalList.append(tmpList2)
-        for m in range(0, len(finalList)):
-            if len(list(finalList)[m]) < 4:
-                for n in range(len(finalList[m]) - 1, 3):
-                    tmpList3 = ["","","",""]
-                    tmpList4 = list(finalList)
-                    tmpList4[m].append(tmpList3)
-        return render_template("/list.html", results = result, finalList = finalList)
-    if request.method == "GET":
-        ROOT = path.dirname(path.realpath(__file__))
-        conn = sqlite3.connect(path.join(ROOT, "users.db"))
-        db = conn.cursor()
-        db.execute("SELECT * FROM list WHERE user_id = (?)", [session["user_id"]])
-        result = db.fetchall()
-        finalList = []
-        for i in range(0, len(result)):
-            ROOT = path.dirname(path.realpath(__file__))
-            conn = sqlite3.connect(path.join(ROOT, "users.db"))
-            db = conn.cursor()
-            db.execute("SELECT * FROM listEntries WHERE list_id = (?)",[result[i][0]])
-            tmpList = list(db.fetchall())
-            tmpList2 = []
-            for entry in tmpList:
-                ROOT = path.dirname(path.realpath(__file__))
-                conn = sqlite3.connect(path.join(ROOT, movie_db_filepath))
-                db = conn.cursor()
-                db.execute("SELECT title FROM movies WHERE id = (?)",[entry[2]])
-                image_url = find_poster_by_imdb_id(entry[2])
-                tmp = list(entry)
-                tmp.append(list(db.fetchall()[0])[0])
-                tmp.append(image_url)
-                tmpList2.append(tmp)
-            finalList.append(tmpList2)
-        for m in range(0, len(finalList)):
-            if len(list(finalList)[m]) < 4:
-                for n in range(len(list(finalList)[m]) - 1, 3):
-                    tmpList3 = ["","","",""]
-                    tmpList4 = list(finalList)
-                    tmpList4[m].append(tmpList3)
-        return render_template("/list.html", results = result, finalList = finalList)
+        movie_id = request.form.get("movieID")
+        selected_list_ids = [
+            val for key, val in request.form.items() if key.startswith("list") and val
+        ]
+        if movie_id and selected_list_ids:
+            with get_db("users.db") as uconn:
+                for lid in selected_list_ids:
+                    already = uconn.execute(
+                        "SELECT 1 FROM listEntries WHERE list_id = ? AND user_id = ? AND movie_id = ?",
+                        [lid, user_id, movie_id],
+                    ).fetchone()
+                    if not already:
+                        uconn.execute(
+                            "INSERT INTO listEntries (list_id, user_id, movie_id) VALUES (?, ?, ?)",
+                            [lid, user_id, movie_id],
+                        )
+                    count = uconn.execute(
+                        "SELECT COUNT(*) FROM listEntries WHERE list_id = ?", [lid]
+                    ).fetchone()[0]
+                    uconn.execute(
+                        "UPDATE list SET moviecount = ? WHERE id = ?", [count, lid]
+                    )
+                uconn.commit()
+            flash("Added film to selected lists.")
+        return redirect("/list")
 
-@app.route("/list/<list_id>", methods=["GET","POST"])
+    with get_db("users.db") as uconn:
+        lists_rows = uconn.execute(
+            "SELECT id, listname, description, user_id, moviecount FROM list WHERE user_id = ? ORDER BY id DESC",
+            [user_id],
+        ).fetchall()
+
+        entries_by_list = {}
+        all_movie_ids = []
+        for lst in lists_rows:
+            entries = uconn.execute(
+                "SELECT list_id, user_id, movie_id FROM listEntries WHERE list_id = ? LIMIT 4",
+                [lst[0]],
+            ).fetchall()
+            total_count = uconn.execute(
+                "SELECT COUNT(*) FROM listEntries WHERE list_id = ?", [lst[0]]
+            ).fetchone()[0]
+            entries_by_list[lst[0]] = {"entries": entries, "count": total_count}
+            all_movie_ids.extend([e[2] for e in entries])
+
+    unique_ids = list(dict.fromkeys(all_movie_ids))
+    titles_by_id = {}
+    if unique_ids:
+        placeholders = ",".join(["?"] * len(unique_ids))
+        with get_db(movie_db_filepath) as mconn:
+            for row in mconn.execute(
+                f"SELECT id, title FROM movies WHERE id IN ({placeholders})",
+                unique_ids,
+            ).fetchall():
+                titles_by_id[row[0]] = row[1]
+
+    posters_list = fetch_posters_parallel(unique_ids)
+    posters_by_id = dict(zip(unique_ids, posters_list))
+
+    enriched_lists = []
+    for lst in lists_rows:
+        info = entries_by_list[lst[0]]
+        preview_items = []
+        for entry in info["entries"]:
+            mid = entry[2]
+            preview_items.append(
+                {
+                    "movie_id": mid,
+                    "title": titles_by_id.get(mid, ""),
+                    "poster": posters_by_id.get(mid, "/static/poster-fallback.svg"),
+                }
+            )
+        enriched_lists.append(
+            {
+                "id": lst[0],
+                "name": lst[1],
+                "description": lst[2],
+                "count": info["count"],
+                "previews": preview_items,
+            }
+        )
+
+    return render_template("list.html", lists=enriched_lists)
+
+
+@app.route("/list/<int:list_id>", methods=["GET", "POST"])
+@login_required
 def showMoviesinList(list_id):
-    listID = list_id
-    ROOT = path.dirname(path.realpath(__file__))
-    conn = sqlite3.connect(path.join(ROOT, "users.db"))
-    db = conn.cursor()
-    db.execute("SELECT * FROM list WHERE user_id = (?) AND id = (?)", [session["user_id"],listID])
-    result = db.fetchall()
-    finalList = []
-    for i in range(0, len(result)):
-        ROOT = path.dirname(path.realpath(__file__))
-        conn = sqlite3.connect(path.join(ROOT, "users.db"))
-        db = conn.cursor()
-        db.execute("SELECT * FROM listEntries WHERE list_id = (?)",[listID])
-        tmpList = list(db.fetchall())
-        tmpList2 = []
-        for entry in tmpList:
-            ROOT = path.dirname(path.realpath(__file__))
-            conn = sqlite3.connect(path.join(ROOT, movie_db_filepath))
-            db = conn.cursor()
-            db.execute("SELECT title FROM movies WHERE id = (?)",[entry[2]])
-            image_url = find_poster_by_imdb_id(entry[2])
-            tmp = list(entry)
-            tmp.append(list(db.fetchall()[0])[0])
-            tmp.append(image_url)
-            tmpList2.append(tmp)
-        finalList.append(tmpList2)
-    finalList = finalList[0]
-    return render_template("/listOverview.html",results = result, movies = finalList)
+    user_id = session["user_id"]
+    with get_db("users.db") as uconn:
+        list_rows = uconn.execute(
+            "SELECT * FROM list WHERE user_id = ? AND id = ?",
+            [user_id, list_id],
+        ).fetchall()
+        if not list_rows:
+            return apology("List not found.", 404)
 
-@app.route("/list/new", methods = ["GET","POST"])
+        entries = uconn.execute(
+            "SELECT list_id, user_id, movie_id FROM listEntries WHERE list_id = ?",
+            [list_id],
+        ).fetchall()
+
+    movie_ids = [e[2] for e in entries]
+    titles_by_id = {}
+    years_by_id = {}
+    if movie_ids:
+        placeholders = ",".join(["?"] * len(movie_ids))
+        with get_db(movie_db_filepath) as mconn:
+            for row in mconn.execute(
+                f"SELECT id, title, year FROM movies WHERE id IN ({placeholders})",
+                movie_ids,
+            ).fetchall():
+                titles_by_id[row[0]] = row[1]
+                years_by_id[row[0]] = row[2]
+
+    posters = fetch_posters_parallel(movie_ids)
+    final_movies = []
+    for entry, poster in zip(entries, posters):
+        mid = entry[2]
+        final_movies.append(
+            {
+                "movie_id": mid,
+                "title": titles_by_id.get(mid, "Untitled"),
+                "year": years_by_id.get(mid, ""),
+                "poster": poster,
+            }
+        )
+
+    return render_template(
+        "listOverview.html",
+        list_info=list_rows[0],
+        movies=final_movies,
+    )
+
+
+@app.route("/list/<int:list_id>/delete", methods=["POST"])
+@login_required
+def delete_list(list_id):
+    user_id = session["user_id"]
+    with get_db("users.db") as uconn:
+        uconn.execute(
+            "DELETE FROM listEntries WHERE list_id = ? AND user_id = ?",
+            [list_id, user_id],
+        )
+        uconn.execute(
+            "DELETE FROM list WHERE id = ? AND user_id = ?",
+            [list_id, user_id],
+        )
+        uconn.commit()
+    flash("List deleted.")
+    return redirect("/list")
+
+
+@app.route("/list/new", methods=["GET", "POST"])
+@login_required
 def newlist():
-    if request.method == "GET":
-        return render_template("newList.html")
-    else:
-        listname = request.form.get("listname")
-        listdescription = request.form.get("description")
-        ROOT = path.dirname(path.realpath(__file__))
-        conn = sqlite3.connect(path.join(ROOT, "users.db"))
-        db = conn.cursor()
-        db.execute("INSERT INTO list (listname, description, user_id, moviecount) VALUES (?,?,?,?)",[listname, listdescription, session["user_id"],0])
-        conn.commit()
-        return render_template("newList.html")
+    if request.method == "POST":
+        listname = (request.form.get("listname") or "").strip()
+        listdescription = (request.form.get("description") or "").strip()
+        if not listname:
+            return apology("Please provide a list name.", 400)
+        with get_db("users.db") as uconn:
+            uconn.execute(
+                "INSERT INTO list (listname, description, user_id, moviecount) VALUES (?, ?, ?, 0)",
+                [listname, listdescription, session["user_id"]],
+            )
+            uconn.commit()
+        flash(f'Created list "{listname}".')
+        return redirect("/list")
 
-@app.route("/actor/<actorname>", methods = ["GET","POST"])
+    return render_template("newList.html")
+
+
+@app.route("/actor/<actorname>", methods=["GET", "POST"])
 def actor(actorname):
-    ROOT = path.dirname(path.realpath(__file__))
-    conn = sqlite3.connect(path.join(ROOT, movie_db_filepath))
-    actorname = str(request.form.get("actorname")).replace("-", " ")
-    db = conn.cursor()
-    db.execute("SELECT * FROM movies WHERE id in ( SELECT movie_id FROM stars WHERE person_id in ( SELECT id FROM people WHERE name LIKE (?)))",[actorname])
-    movies = db.fetchall()
-    actor_image_url, bio_text = get_actor_image(actorname)
-    movies_with_image_urls = []
-    for movie in movies:
-        image_url = find_poster_by_imdb_id(movie[0])
-        movie = list(movie)
-        movie.append(image_url)
-        movies_with_image_urls.append(movie)
-    return render_template("actor.html", actorName = actorname, movies = movies_with_image_urls, actor_image_url=actor_image_url, bio_text=bio_text)
+    raw_name = request.form.get("actorname") or actorname
+    clean_name = str(raw_name).replace("-", " ").strip()
 
-@app.route("/director/<directorname>", methods = ["GET","POST"])
+    with get_db(movie_db_filepath) as mconn:
+        movies = mconn.execute(
+            """
+            SELECT m.id, m.title, m.year
+            FROM movies m
+            LEFT JOIN ratings r ON r.movie_id = m.id
+            WHERE m.id IN (
+                SELECT movie_id FROM stars WHERE person_id IN (
+                    SELECT id FROM people WHERE LOWER(name) LIKE LOWER(?)
+                )
+            )
+            ORDER BY COALESCE(r.votes, 0) DESC
+            LIMIT 40
+            """,
+            [clean_name],
+        ).fetchall()
+
+    actor_image_url, bio_text = get_actor_image(clean_name)
+    posters = fetch_posters_parallel([m[0] for m in movies])
+    movies_with_image_urls = []
+    for movie, poster_url in zip(movies, posters):
+        item = list(movie)
+        item.append(poster_url)
+        movies_with_image_urls.append(item)
+
+    return render_template(
+        "actor.html",
+        actorName=clean_name.title() if clean_name.islower() else clean_name,
+        movies=movies_with_image_urls,
+        actor_image_url=actor_image_url,
+        bio_text=bio_text,
+    )
+
+
+@app.route("/director/<directorname>", methods=["GET", "POST"])
 def director(directorname):
-    ROOT = path.dirname(path.realpath(__file__))
-    conn = sqlite3.connect(path.join(ROOT, movie_db_filepath))
-    directorname = str(request.form.get("directorname")).replace("-", " ")
-    db = conn.cursor()
-    db.execute("SELECT * FROM movies WHERE id in ( SELECT movie_id FROM directors WHERE person_id in ( SELECT id FROM people WHERE name LIKE (?)))",[directorname])
-    movies = db.fetchall()
-    director_image_url, bio_text = get_actor_image(directorname)
-    movies_with_image_urls = []
-    for movie in movies:
-        image_url = find_poster_by_imdb_id(movie[0])
-        movie = list(movie)
-        movie.append(image_url)
-        movies_with_image_urls.append(movie)
-    return render_template("director.html", directorName = directorname, movies = movies_with_image_urls, director_image_url=director_image_url, bio_text=bio_text)
+    raw_name = request.form.get("directorname") or directorname
+    clean_name = str(raw_name).replace("-", " ").strip()
 
-if __name__=="__main__":
-    app.run("0.0.0.0", port="5000")
+    with get_db(movie_db_filepath) as mconn:
+        movies = mconn.execute(
+            """
+            SELECT m.id, m.title, m.year
+            FROM movies m
+            LEFT JOIN ratings r ON r.movie_id = m.id
+            WHERE m.id IN (
+                SELECT movie_id FROM directors WHERE person_id IN (
+                    SELECT id FROM people WHERE LOWER(name) LIKE LOWER(?)
+                )
+            )
+            ORDER BY COALESCE(r.votes, 0) DESC
+            LIMIT 40
+            """,
+            [clean_name],
+        ).fetchall()
+
+    director_image_url, bio_text = get_actor_image(clean_name)
+    posters = fetch_posters_parallel([m[0] for m in movies])
+    movies_with_image_urls = []
+    for movie, poster_url in zip(movies, posters):
+        item = list(movie)
+        item.append(poster_url)
+        movies_with_image_urls.append(item)
+
+    return render_template(
+        "director.html",
+        directorName=clean_name.title() if clean_name.islower() else clean_name,
+        movies=movies_with_image_urls,
+        director_image_url=director_image_url,
+        bio_text=bio_text,
+    )
+
+
+if __name__ == "__main__":
+    app.run("0.0.0.0", port=int(os.environ.get("PORT", 5000)))

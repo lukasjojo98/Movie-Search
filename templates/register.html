@@ -1,20 +1,62 @@
 {% extends "layout.html" %}
 
-
-
-
+{% block title %}Create Account | Movie Base{% endblock %}
 
 {% block main %}
-    <form action="/register" method="post">
-        <div class="mb-3">
-            <input autocomplete="off" autofocus class="form-control mx-auto w-auto" id="username" name="username" placeholder="Username" type="text" style="background-color: black; color: white">
-        </div>
-        <div class="mb-3">
-            <input class="form-control mx-auto w-auto" id="password" name="password" placeholder="Password" type="password" style="background-color: black; color: white">
-        </div>
-        <div class ="mb-3">
-        <input class="form-control mx-auto w-auto" id="confirmation" name="confirmation" placeholder="Confirmation" type="password" style="background-color: black; color: white">
-        </div>
-        <button class="btn btn-primary" type="submit">Register</button>
+<div class="container">
+  <div class="narrow-surface">
+    <h1 class="section-heading">Create an account</h1>
+    <p class="body-copy" style="margin-top: 8px;">
+      Start rating films, writing reviews, and building watchlists.
+    </p>
+
+    <form action="/register" method="post" class="form-stack">
+      <div>
+        <label for="username" class="field-label">Username</label>
+        <input
+          autocomplete="username"
+          autofocus
+          class="field-input"
+          id="username"
+          name="username"
+          placeholder="Choose a username"
+          type="text"
+          required
+        >
+      </div>
+
+      <div>
+        <label for="password" class="field-label">Password</label>
+        <input
+          autocomplete="new-password"
+          class="field-input"
+          id="password"
+          name="password"
+          placeholder="Create a password"
+          type="password"
+          required
+        >
+      </div>
+
+      <div>
+        <label for="confirmation" class="field-label">Confirm password</label>
+        <input
+          autocomplete="new-password"
+          class="field-input"
+          id="confirmation"
+          name="confirmation"
+          placeholder="Repeat password"
+          type="password"
+          required
+        >
+      </div>
+
+      <button class="btn-primary" type="submit" style="width: 100%; margin-top: 4px;">Create account</button>
     </form>
+
+    <p class="meta-text" style="margin: 20px 0 0; text-align: center;">
+      Already have an account? <a href="/login" style="color: var(--accent);">Log in</a>
+    </p>
+  </div>
+</div>
 {% endblock %}
