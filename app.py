@@ -19,15 +19,15 @@ from helpers import apology, login_required
 
 app = Flask(__name__)
 
-load_dotenv(".env")
+ROOT = path.dirname(path.realpath(__file__))
+load_dotenv(path.join(ROOT, ".env"))
 movie_db_filepath = os.environ.get("MOVIE_DB") or "movies.db"
 
 app.config["TEMPLATES_AUTO_RELOAD"] = True
 app.config["SESSION_PERMANENT"] = False
 app.config["SESSION_TYPE"] = "filesystem"
+app.config["SESSION_FILE_DIR"] = path.join(ROOT, "flask_session")
 Session(app)
-
-ROOT = path.dirname(path.realpath(__file__))
 
 
 def get_db(db_name):
